@@ -1,3 +1,14 @@
+A collection of fixes for QBE
+
+- avoid merging phis of different classes
+- amd64: fix stale flags after zero-count shifts
+- amd64_win: preserve nonvolatile XMM registers
+- amd64_win: fix stack-passed floats
+- amd64_win: fix stack slots for small aggregates
+
+
+
+
 QBE - Backend Compiler              http://c9x.me/compile/
 
 doc/    Documentation.
@@ -16,3 +27,5 @@ Invoke make in this directory to create the executable
 file qbe.  Install using 'make install', the standard
 DESTDIR and PREFIX environment variables are supported.
 Alternatively, you may simply copy the qbe binary.
+
+
