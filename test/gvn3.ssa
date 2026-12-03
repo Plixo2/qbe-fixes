@@ -1,0 +1,41 @@
+# Load elimination creates word and long phis for the same address.
+# GVN must preserve the long value used by the store in the loop.
+export
+function $f(l %d, w %n) {
+@start
+	%s =l alloc8 16
+	storew 9, %s
+	%a4 =l add %s, 4
+	storew 7, %a4
+	%a8 =l add %s, 8
+	storew 18446744073709551615, %a8
+	%a12 =l add %s, 12
+	storew 18446744073709551615, %a12
+@cond
+	%i =w phi @start %n, @loop %i1
+	jnz %i, @loop, @end
+@loop
+	%l0 =l loadl %s
+	storel %l0, %d
+	%s8 =l add %s, 8
+	%d8 =l add %d, 8
+	%l8 =l loadl %s8
+	storel %l8, %d8
+	%i1 =w sub %i, 1
+	jmp @cond
+@end
+	%s8b =l add %s, 8
+	%w =w loadw %s8b
+	ret
+}
+
+# >>> driver
+# #include <stdint.h>
+# extern void f(uint64_t *, int);
+#
+# int main(void) {
+# 	uint64_t output[2] = {0, 0};
+# 	f(output, 1);
+# 	return output[1] != UINT64_MAX;
+# }
+# <<<
