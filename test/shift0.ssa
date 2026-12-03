@@ -1,0 +1,63 @@
+# The comparison sets ZF on the path to @shift. A zero-count shift
+# leaves that flag unchanged, so the branch must test the shift result.
+
+export
+function w $shl0(w %x, w %n, w %z) {
+@start
+	%c =w ceqw %z, 0
+	jnz %c, @shift, @other
+@shift
+	%s =w shl %x, %n
+	jnz %s, @nonzero, @zero
+@other
+	ret 2
+@nonzero
+	ret 1
+@zero
+	ret 0
+}
+
+export
+function w $shr0(w %x, w %n, w %z) {
+@start
+	%c =w ceqw %z, 0
+	jnz %c, @shift, @other
+@shift
+	%s =w shr %x, %n
+	jnz %s, @nonzero, @zero
+@other
+	ret 2
+@nonzero
+	ret 1
+@zero
+	ret 0
+}
+
+export
+function w $sar0(l %x, w %n, w %z) {
+@start
+	%c =w ceqw %z, 0
+	jnz %c, @shift, @other
+@shift
+	%s =l sar %x, %n
+	jnz %s, @nonzero, @zero
+@other
+	ret 2
+@nonzero
+	ret 1
+@zero
+	ret 0
+}
+
+# >>> driver
+# extern int shl0(int, int, int);
+# extern int shr0(int, int, int);
+# extern int sar0(long long, int, int);
+#
+# int main(void) {
+# 	int shl_failed = shl0(1, 0, 0) != 1;
+# 	int shr_failed = shr0(1, 0, 0) != 1;
+# 	int sar_failed = sar0(1, 0, 0) != 1;
+# 	return shl_failed | (shr_failed << 1) | (sar_failed << 2);
+# }
+# <<<
