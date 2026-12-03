@@ -1,0 +1,80 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: amd64_sysv
+            runner: ubuntu-24.04
+            check: check-x86_64
+          - target: amd64_apple
+            runner: macos-15-intel
+            check: check
+          - target: amd64_win
+            runner: ubuntu-24.04
+            check: check-amd64_win
+            packages: gcc-mingw-w64-x86-64 wine wine64
+          - target: arm64
+            runner: ubuntu-24.04
+            check: check-arm64
+            packages: gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          - target: arm64_apple
+            runner: macos-15
+            check: check
+          - target: rv64
+            runner: ubuntu-24.04
+            check: check-rv64
+            packages: gcc-riscv64-linux-gnu libc6-dev-riscv64-cross qemu-user
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install target dependencies
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          read -r -a packages <<< "$PACKAGES"
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+
+      - name: Build and run the test suite
+        env:
+          CHECK_TARGET: ${{ matrix.check }}
+        run: make -j2 "$CHECK_TARGET"
+
+  test-windows-native:
+    name: amd64_win (MSYS2 UCRT64)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Keep Unix line endings in shell scripts
+        run: git config --global core.autocrlf input
+
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: diffutils make mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build and run the test suite
+        shell: msys2 {0}
+        run: make -j2 CC=gcc check-amd64_win
