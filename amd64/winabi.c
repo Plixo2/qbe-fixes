@@ -173,6 +173,20 @@ static bool type_is_by_copy(Typ* type) {
                           type->size != 4 && type->size != 8);
 }
 
+static int small_aggregate_load(uint size) {
+  switch (size) {
+    case 1:
+      return Oloadub;
+    case 2:
+      return Oloaduh;
+    case 4:
+    case 8:
+      return Oload;
+    default:
+      die("unreachable");
+  }
+}
+
 // This function is used for both arguments and parameters.
 // begin_instr should either point at the first Oarg or Opar, and end_instr
 // should point past the last one (so to the Ocall for arguments, or to the
@@ -310,7 +324,7 @@ static Ins* lower_call(Fn* func,
       if (arg->align > 4) {
         err("win abi cannot pass alignments > 16");
       }
-      stack_usage += arg->size;
+      stack_usage += 8;
     } else if (arg->style == APS_CopyAndPointerOnStack) {
       stack_usage += 8;
     }
@@ -406,7 +420,8 @@ static Ins* lower_call(Fn* func,
           // If this is a small struct being passed by value. The value in the
           // instruction in this case is a pointer, but it needs to be loaded
           // into the register.
-          emit(Oload, arg->cls, into, instr->arg[1], R);
+          int load = small_aggregate_load(arg->size);
+          emit(load, arg->cls, into, instr->arg[1], R);
         } else {
           // Otherwise, a normal value passed in a register.
           emit(Ocopy, instr->cls, into, instr->arg[0], R);
@@ -421,14 +436,15 @@ static Ins* lower_call(Fn* func,
           // slot. (And, remember that these are emitted backwards, so store,
           // then load.)
           Ref smalltmp = newtmp("abi.smalltmp", arg->cls, func);
-          emit(Ostorel, 0, R, smalltmp, slot);
-          emit(Oload, arg->cls, smalltmp, instr->arg[1], R);
+          int load = small_aggregate_load(arg->size);
+          emit(Ostorew + arg->cls, 0, R, smalltmp, slot);
+          emit(load, arg->cls, smalltmp, instr->arg[1], R);
         } else {
           // Stash the value into the stack slot.
           emit(Ostorel, 0, R, instr->arg[0], slot);
         }
         emit(Oadd, Kl, slot, arg_stack_slots, getcon(slot_offset, func));
-        slot_offset += arg->size;
+        slot_offset += 8;
         break;
       }
       case APS_CopyAndPointerInRegister:

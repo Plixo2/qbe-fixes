@@ -1,0 +1,49 @@
+# On Windows x64, the four word arguments fill the register slots.
+# The 4-byte aggregate must occupy an 8-byte stack slot so the callee
+# reads the following long from its low word, not its high word.
+type :tag = { w }
+type :byte_tag = { b }
+type :half_tag = { h }
+
+export
+function w $test_stack_aggregate() {
+@start
+	%tag =l alloc4 4
+	%byte =l alloc4 1
+	%half =l alloc4 2
+	storew 0, %tag
+	storeb 165, %byte
+	storeh 4660, %half
+	%word_status =w call $check(w 0, w 0, w 0, w 0, :tag %tag, l 42)
+	%small_status =w call $check_small(:byte_tag %byte, :half_tag %half, w 0, w 0, :byte_tag %byte, :half_tag %half, l 42)
+	%status =w or %word_status, %small_status
+	ret %status
+}
+
+# >>> driver
+# typedef struct { int value; } tag;
+# typedef struct { unsigned char value; } byte_tag;
+# typedef struct { unsigned short value; } half_tag;
+# extern int test_stack_aggregate(void);
+#
+# int check(int a, int b, int c, int d, tag t, long long actual) {
+# 	return actual != 42;
+# }
+#
+# int check_small(
+# 	byte_tag reg_byte,
+# 	half_tag reg_half,
+# 	int c,
+# 	int d,
+# 	byte_tag stack_byte,
+# 	half_tag stack_half,
+# 	long long actual
+# ) {
+# 	return reg_byte.value != 165 || reg_half.value != 4660
+# 	    || stack_byte.value != 165 || stack_half.value != 4660 || actual != 42;
+# }
+#
+# int main(void) {
+# 	return test_stack_aggregate();
+# }
+# <<<
