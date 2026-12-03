@@ -1,0 +1,41 @@
+# Keep eight floating-point values live to exercise allocation of XMM6.
+export
+function d $xmm_pressure(d %a) {
+@start
+	%b =d mul %a, d_2
+	%c =d mul %a, d_3
+	%d =d mul %a, d_4
+	%e =d mul %a, d_5
+	%f =d mul %a, d_6
+	%g =d mul %a, d_7
+	%h =d mul %a, d_8
+	%i =d mul %a, d_9
+	%j =d add %b, %c
+	%k =d add %j, %d
+	%l =d add %k, %e
+	%m =d add %l, %f
+	%n =d add %m, %g
+	%o =d add %n, %h
+	%result =d add %o, %i
+	ret %result
+}
+
+# >>> driver
+# extern double xmm_pressure(double);
+#
+# int main(void) {
+# #if defined(_WIN64) && defined(__x86_64__)
+# 	const unsigned long long marker = 0x0123456789abcdefULL;
+# 	unsigned long long actual;
+# 	__asm__ volatile ("movq %0, %%xmm6" : : "r" (marker) : "xmm6");
+# #endif
+# 	double result = xmm_pressure(1.5);
+# #if defined(_WIN64) && defined(__x86_64__)
+# 	__asm__ volatile ("movq %%xmm6, %0" : "=r" (actual));
+# 	if (actual != marker) {
+# 		return 1;
+# 	}
+# #endif
+# 	return result != 66.0;
+# }
+# <<<

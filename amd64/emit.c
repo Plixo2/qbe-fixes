@@ -402,6 +402,23 @@ static bits negmask[4] = {
 	[Kd] = 0x8000000000000000,
 };
 
+static int
+usesxmmscratch(Ins *i)
+{
+	switch (i->op) {
+	case Odiv:
+		return req(i->to, i->arg[1]);
+	case Ocopy:
+		return rtype(i->to) == RSlot
+		    && !req(i->to, i->arg[0])
+		    && (rtype(i->arg[0]) == RSlot || rtype(i->arg[0]) == RMem);
+	case Oswap:
+		return KBASE(i->cls) != 0;
+	default:
+		return 0;
+	}
+}
+
 static void
 emitins(Ins i, E *e)
 {
@@ -480,8 +497,8 @@ emitins(Ins i, E *e)
 	case Odiv:
 		/* use xmm15 to adjust the instruction when the
 		 * conversion to 2-address in emitf() would fail */
-		if (req(i.to, i.arg[1])) {
-			i.arg[1] = TMP(XMM0+15);
+		if (usesxmmscratch(&i)) {
+			i.arg[1] = TMP(XMM15);
 			emitf("mov%k %=, %1", &i, e);
 			emitf("mov%k %0, %=", &i, e);
 			i.arg[0] = i.to;
@@ -519,10 +536,9 @@ emitins(Ins i, E *e)
 			emitf("lea%k %M0, %=", &i, e);
 			break;
 		}
-		if (rtype(i.to) == RSlot
-		&& (t0 == RSlot || t0 == RMem)) {
+		if (usesxmmscratch(&i)) {
 			i.cls = KWIDE(i.cls) ? Kd : Ks;
-			i.arg[1] = TMP(XMM0+15);
+			i.arg[1] = TMP(XMM15);
 			emitf("mov%k %0, %1", &i, e);
 			emitf("mov%k %1, %=", &i, e);
 			break;
@@ -614,14 +630,14 @@ emitins(Ins i, E *e)
 			emitcopy(i.to, TMP(RSP), Kl, e);
 		break;
 	case Oswap:
-		if (KBASE(i.cls) == 0)
+		if (!usesxmmscratch(&i))
 			goto Table;
 		/* for floats, there is no swap instruction
 		 * so we use xmm15 as a temporary
 		 */
-		emitcopy(TMP(XMM0+15), i.arg[0], i.cls, e);
+		emitcopy(TMP(XMM15), i.arg[0], i.cls, e);
 		emitcopy(i.arg[0], i.arg[1], i.cls, e);
-		emitcopy(i.arg[1], TMP(XMM0+15), i.cls, e);
+		emitcopy(i.arg[1], TMP(XMM15), i.cls, e);
 		break;
 	case Odbgloc:
 		emitdbgloc(i.arg[0].val, i.arg[1].val, e->f);
@@ -764,14 +780,32 @@ amd64_sysv_emitfn(Fn *fn, FILE *f)
 		elf_emitfnfin(fn->name, f);
 }
 
+static bits
+winabi_xmmregs(Fn *fn)
+{
+	bits regs;
+	Blk *b;
+	Ins *i;
+
+	regs = fn->reg & (BIT(XMM15) - BIT(XMM6));
+	for (b=fn->start; b; b=b->link) {
+		for (i=b->ins; i!=&b->ins[b->nins]; i++) {
+			if (usesxmmscratch(i)) {
+				return regs | BIT(XMM15);
+			}
+		}
+	}
+	return regs;
+}
+
 static void
-winabi_framesz(E *e)
+winabi_framesz(E *e, bits xmmregs)
 {
 	uint64_t i, o, f;
 
 	/* specific to NAlign == 3 */
 	o = 0;
-	if (!e->fn->leaf) {
+	if (!e->fn->leaf || xmmregs) {
 		for (i=0, o=0; i<NCLR_WIN; i++)
 			o ^= e->fn->reg >> amd64_winabi_rclob[i];
 		o &= 1;
@@ -782,7 +816,31 @@ winabi_framesz(E *e)
 	&& e->fp == RSP
 	&& e->fn->salign == 4)
 		f += 2;
+	for (i=XMM6; i<=XMM15; i++) {
+		if (xmmregs & BIT(i)) {
+			f += 4;
+		}
+	}
 	e->fsz = 4*f + 8*o;
+}
+
+static void
+winabi_emitxmm(FILE *f, bits xmmregs, int restore)
+{
+	int r, o;
+
+	/* The XMM save area is below the local slots and above the pushes. */
+	for (r=XMM6, o=0; r<=XMM15; r++) {
+		if (!(xmmregs & BIT(r))) {
+			continue;
+		}
+		if (restore) {
+			fprintf(f, "\tmovups %d(%%rsp), %%xmm%d\n", o, r-XMM0);
+		} else {
+			fprintf(f, "\tmovups %%xmm%d, %d(%%rsp)\n", r-XMM0, o);
+		}
+		o += 16;
+	}
 }
 
 void
@@ -797,9 +855,11 @@ amd64_winabi_emitfn(Fn *fn, FILE *f)
 	Blk *b, *s;
 	Ins *i, itmp;
 	int *r, c, n, lbl;
+	bits xmmregs;
 	E *e;
 
 	e = &(E){.f = f, .fn = fn};
+	xmmregs = winabi_xmmregs(fn);
 	emitfnlnk(fn->name, &fn->lnk, f);
 	fputs("\tendbr64\n", f);
 	if (fn->vararg) {
@@ -808,14 +868,17 @@ amd64_winabi_emitfn(Fn *fn, FILE *f)
 		fprintf(f, "\tmovq %%r8, 0x18(%%rsp)\n");
 		fprintf(f, "\tmovq %%r9, 0x20(%%rsp)\n");
 	}
-	if (!fn->leaf || fn->vararg || fn->dynalloc) {
+	if (!fn->leaf || fn->vararg || fn->dynalloc || xmmregs) {
 		e->fp = RBP;
 		fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", f);
 	} else
 		e->fp = RSP;
-	winabi_framesz(e);
+	winabi_framesz(e, xmmregs);
 	if (e->fsz)
 		fprintf(f, "\tsubq $%"PRIu64", %%rsp\n", e->fsz);
+	if (xmmregs) {
+		winabi_emitxmm(f, xmmregs, 0);
+	}
 	for (r=amd64_winabi_rclob; r<&amd64_winabi_rclob[NCLR_WIN]; r++)
 		if (fn->reg & BIT(*r)) {
 			itmp.arg[0] = TMP(*r);
@@ -844,6 +907,9 @@ amd64_winabi_emitfn(Fn *fn, FILE *f)
 					itmp.arg[0] = TMP(*r);
 					emitf("popq %L0", &itmp, e);
 				}
+			if (xmmregs) {
+				winabi_emitxmm(f, xmmregs, 1);
+			}
 			if (e->fp == RBP)
 				fputs("\tleave\n", f);
 			else if (e->fsz)
