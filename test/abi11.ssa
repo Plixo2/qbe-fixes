@@ -1,0 +1,15 @@
+# Windows x64 passes the fifth argument on the stack.
+export
+function d $add_one(l %a, l %b, l %c, l %d, d %value) {
+@start
+	%result =d add %value, d_1
+	ret %result
+}
+
+# >>> driver
+# extern double add_one(long long, long long, long long, long long, double);
+#
+# int main(void) {
+# 	return add_one(0, 0, 0, 0, 2.5) != 3.5;
+# }
+# <<<
